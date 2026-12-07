@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telefonda sohbet</title>
+<style>
+:root{--bg:#eef3f6;--fg:#132430;--box:#fff;--me:#0f6e8c;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#10191f;--fg:#e4eef3;--box:#1b2a33;--me:#176f8c;color-scheme:dark}}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+header,footer{padding:10px;background:var(--box)}
+#durum{font-size:14px;margin-top:6px}
+main{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+.m{padding:8px 12px;border-radius:12px;background:var(--box);white-space:pre-wrap;max-width:85%;align-self:flex-start}
+.ben{background:var(--me);color:#fff;align-self:flex-end}
+footer{display:flex;gap:8px}
+#yazi{flex:1;font:inherit;padding:8px}
+button{font:inherit;padding:8px 14px}
+</style>
+</head>
+<body>
+<header>
+  <label>Model dosyasını seç (.gguf) <input type="file" id="dosya" accept=".gguf"></label>
+  <button id="indir">Modeli internetten indir</button>
+  <div id="durum">Henüz model yok.</div>
+</header>
+<main id="sohbet"></main>
+<footer>
+  <input id="yazi" placeholder="Mesaj yaz">
+  <button id="gonder" disabled>Gönder</button>
+</footer>
+<script type="module">
+const $ = id => document.getElementById(id);
+const CDN = 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.1/esm';
+const sistem = {role:'system', content:'Sen yardımcı bir asistansın. Kısa ve düzgün Türkçe cevap ver.'};
+let gecmis = [], motor;
+
+function balon(metin, ben){
+  const d = document.createElement('div');
+  d.className = ben ? 'm ben' : 'm';
+  d.textContent = metin;
+  $('sohbet').append(d);
+  d.scrollIntoView();
+  return d;
+}
+
+async function yukle(dosya){
+  $('gonder').disabled = true;
+  $('durum').textContent = 'Model yükleniyor, bekle…';
+  try {
+    const { Wllama } = await import(CDN + '/index.js');
+    if (motor) await motor.exit();
+    motor = new Wllama({
+      'single-thread/wllama.wasm': CDN + '/single-thread/wllama.wasm',
+      'multi-thread/wllama.wasm': CDN + '/multi-thread/wllama.wasm'
+    });
+    if (dosya) await motor.loadModel([dosya], {n_ctx: 512});
+    else await motor.loadModelFromHF('Qwen/Qwen2.5-0.5B-Instruct-GGUF', 'qwen2.5-0.5b-instruct-q4_k_m.gguf', {
+      n_ctx: 512,
+      progressCallback: ({loaded, total}) => $('durum').textContent = 'İniyor: %' + Math.round(loaded / total * 100)
+    });
+    gecmis = [];
+    $('durum').textContent = 'Hazır';
+    $('gonder').disabled = false;
+  } catch (h) {
+    $('durum').textContent = 'Yüklenemedi: ' + h.message;
+  }
+}
+$('dosya').onchange = e => e.target.files[0] && yukle(e.target.files[0]);
+$('indir').onclick = () => yukle();
+
+async function gonder(){
+  const metin = $('yazi').value.trim();
+  if (!metin || $('gonder').disabled) return;
+  $('yazi').value = '';
+  $('gonder').disabled = true;
+  balon(metin, true);
+  gecmis.push({role:'user', content:metin});
+  const cevap = balon('…');
+  try {
+    const sonuc = await motor.createChatCompletion([sistem, ...gecmis.slice(-5)], {
+      nPredict: 200,
+      sampling: {temp: 0.3, penalty_repeat: 1.1},
+      onNewToken: (t, p, su) => { cevap.textContent = su; cevap.scrollIntoView(); }
+    });
+    cevap.textContent = sonuc;
+    gecmis.push({role:'assistant', content:sonuc});
+  } catch (h) {
+    cevap.textContent = 'Hata: ' + h.message;
+    gecmis.pop();
+  }
+  $('gonder').disabled = false;
+}
+$('gonder').onclick = gonder;
+$('yazi').onkeydown = e => { if (e.key === 'Enter') gonder(); };
+</script>
+</body>
+</html>
